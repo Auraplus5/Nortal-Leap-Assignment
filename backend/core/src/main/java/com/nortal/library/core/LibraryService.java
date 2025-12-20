@@ -37,6 +37,11 @@ public class LibraryService {
     if (entity.getLoanedTo() != null) {
       return Result.failure("BOOK_UNAVAILABLE");
     }
+    if (!entity.getReservationQueue().isEmpty()) {
+      if (!Objects.equals(entity.getReservationQueue().getFirst(), memberId)) {
+        return Result.failure("QUEUE_EXISTS");
+      }
+    }
     entity.setLoanedTo(memberId);
     entity.setDueDate(LocalDate.now().plusDays(DEFAULT_LOAN_DAYS));
     bookRepository.save(entity);
