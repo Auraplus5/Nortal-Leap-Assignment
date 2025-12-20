@@ -7,6 +7,7 @@ import com.nortal.library.core.port.MemberRepository;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 public class LibraryService {
@@ -33,6 +34,9 @@ public class LibraryService {
       return Result.failure("BORROW_LIMIT");
     }
     Book entity = book.get();
+    if (entity.getLoanedTo() != null) {
+      return Result.failure("BOOK_UNAVAILABLE");
+    }
     entity.setLoanedTo(memberId);
     entity.setDueDate(LocalDate.now().plusDays(DEFAULT_LOAN_DAYS));
     bookRepository.save(entity);
@@ -46,6 +50,9 @@ public class LibraryService {
     }
 
     Book entity = book.get();
+    if (!Objects.equals(entity.getLoanedTo(), memberId)) {
+      return ResultWithNext.failure();
+    }
     entity.setLoanedTo(null);
     entity.setDueDate(null);
     String nextMember =
