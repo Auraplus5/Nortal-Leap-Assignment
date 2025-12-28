@@ -16,4 +16,8 @@ public interface BookRepository {
   boolean existsById(String id);
 
   int countByLoanedTo(String loanedTo);
+
+  List<Book> findByLoanedTo(String loanedTo);
+
+  List<Book> findByReservationQueueContaining(String memberId);
 }

@@ -45,4 +45,14 @@ public class BookRepositoryAdapter implements BookRepository {
   public int countByLoanedTo(String loanedTo) {
     return jpaRepository.countBooksByLoanedTo(loanedTo);
   }
+
+  @Override
+  public List<Book> findByLoanedTo(String loanedTo) {
+    return jpaRepository.findByLoanedTo(loanedTo);
+  }
+
+  @Override
+  public List<Book> findByReservationQueueContaining(String memberId) {
+    return jpaRepository.findByReservationQueueContaining(memberId);
+  }
 }

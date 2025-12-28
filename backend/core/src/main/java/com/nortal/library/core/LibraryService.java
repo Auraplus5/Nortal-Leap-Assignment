@@ -61,12 +61,12 @@ public class LibraryService {
     }
     entity.setLoanedTo(null);
     entity.setDueDate(null);
-    String nextMember = assignNextEligibleReserver(entity);
+    String nextMember = assignNextEligibleBorrower(entity);
     bookRepository.save(entity);
     return ResultWithNext.success(nextMember);
   }
 
-  private String assignNextEligibleReserver(Book entity) {
+  private String assignNextEligibleBorrower(Book entity) {
     Iterator<String> it = entity.getReservationQueue().iterator();
     while (it.hasNext()) {
       String memberId = it.next();
@@ -139,9 +139,6 @@ public class LibraryService {
   }
 
   public boolean canMemberBorrow(String memberId) {
-    if (!memberRepository.existsById(memberId)) {
-      return false;
-    }
     return bookRepository.countByLoanedTo(memberId) < MAX_LOANS;
   }
 
@@ -191,18 +188,15 @@ public class LibraryService {
     if (!memberRepository.existsById(memberId)) {
       return new MemberSummary(false, "MEMBER_NOT_FOUND", List.of(), List.of());
     }
-    List<Book> books = bookRepository.findAll();
-    List<Book> loans = new ArrayList<>();
-    List<ReservationPosition> reservations = new ArrayList<>();
-    for (Book book : books) {
-      if (memberId.equals(book.getLoanedTo())) {
-        loans.add(book);
-      }
-      int idx = book.getReservationQueue().indexOf(memberId);
-      if (idx >= 0) {
-        reservations.add(new ReservationPosition(book.getId(), idx));
-      }
-    }
+    List<Book> loans = bookRepository.findByLoanedTo(memberId);
+    List<Book> reservedBooks = bookRepository.findByReservationQueueContaining(memberId);
+    List<ReservationPosition> reservations =
+        reservedBooks.stream()
+            .map(
+                book ->
+                    new ReservationPosition(
+                        book.getId(), book.getReservationQueue().indexOf(memberId)))
+            .toList();
     return new MemberSummary(true, null, loans, reservations);
   }
 
@@ -283,11 +277,9 @@ public class LibraryService {
     if (bookRepository.countByLoanedTo(id) > 0) {
       return Result.failure("MEMBER_HAS_LOANS");
     }
-    for (Book book : bookRepository.findAll()) {
-      boolean removed = book.getReservationQueue().remove(id);
-      if (removed) {
-        bookRepository.save(book);
-      }
+    for (Book book : bookRepository.findByReservationQueueContaining(id)) {
+      book.getReservationQueue().remove(id);
+      bookRepository.save(book);
     }
     memberRepository.delete(existing.get());
     return Result.success();
