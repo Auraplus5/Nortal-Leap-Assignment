@@ -20,33 +20,24 @@ public class LibraryService {
   }
 
   public Result borrowBook(String bookId, String memberId) {
-    Optional<Book> book = bookRepository.findById(bookId);
-    if (book.isEmpty()) {
-      return Result.failure("BOOK_NOT_FOUND");
+    BookValidationResult validatedResult = fetchAndValidateBookAndMember(bookId, memberId);
+    if (validatedResult.failure != null) {
+      return validatedResult.failure;
     }
-    if (!memberRepository.existsById(memberId)) {
-      return Result.failure("MEMBER_NOT_FOUND");
-    }
-    if (!canMemberBorrow(memberId)) {
-      return Result.failure("BORROW_LIMIT");
-    }
-    Book entity = book.get();
+    Book entity = validatedResult.book();
     if (Objects.equals(entity.getLoanedTo(), memberId)) {
-      return Result.failure("ALREADY_LOANED");
+      return Result.failure(Translations.ALREADY_LOANED.toString());
     }
     if (!entity.getReservationQueue().isEmpty()) {
       if (!Objects.equals(entity.getReservationQueue().getFirst(), memberId)) {
-        return Result.failure("QUEUE_EXISTS");
+        return Result.failure(Translations.QUEUE_EXISTS.toString());
       }
       entity.getReservationQueue().removeFirst();
     }
     if (entity.getLoanedTo() != null) {
-      return Result.failure("BOOK_UNAVAILABLE");
+      return Result.failure(Translations.BOOK_UNAVAILABLE.toString());
     }
-    entity.setLoanedTo(memberId);
-    entity.setDueDate(LocalDate.now().plusDays(DEFAULT_LOAN_DAYS));
-    bookRepository.save(entity);
-    return Result.success();
+    return loanToMember(entity, memberId);
   }
 
   public ResultWithNext returnBook(String bookId, String memberId) {
@@ -61,24 +52,24 @@ public class LibraryService {
     }
     entity.setLoanedTo(null);
     entity.setDueDate(null);
-    String nextMember = assignNextEligibleBorrower(entity);
+    String nextMember = assignNextBorrower(entity);
     bookRepository.save(entity);
     return ResultWithNext.success(nextMember);
   }
 
-  private String assignNextEligibleBorrower(Book entity) {
+  private String assignNextBorrower(Book entity) {
     Iterator<String> it = entity.getReservationQueue().iterator();
     while (it.hasNext()) {
       String memberId = it.next();
       it.remove();
-      if (assignLoan(entity, memberId)) {
+      if (tryAssignLoanToMember(entity, memberId)) {
         return memberId;
       }
     }
     return null;
   }
 
-  private boolean assignLoan(Book book, String memberId) {
+  private boolean tryAssignLoanToMember(Book book, String memberId) {
     if (!memberRepository.existsById(memberId)) {
       return false;
     }
@@ -91,29 +82,19 @@ public class LibraryService {
   }
 
   public Result reserveBook(String bookId, String memberId) {
-    Optional<Book> book = bookRepository.findById(bookId);
-    if (book.isEmpty()) {
-      return Result.failure("BOOK_NOT_FOUND");
+    BookValidationResult validatedResult = fetchAndValidateBookAndMember(bookId, memberId);
+    if (validatedResult.failure != null) {
+      return validatedResult.failure;
     }
-    if (!memberRepository.existsById(memberId)) {
-      return Result.failure("MEMBER_NOT_FOUND");
-    }
-
-    Book entity = book.get();
+    Book entity = validatedResult.book();
     if (entity.getReservationQueue().contains(memberId)) {
-      return Result.failure("ALREADY_RESERVED");
+      return Result.failure(Translations.ALREADY_RESERVED.toString());
     }
     if (Objects.equals(entity.getLoanedTo(), memberId)) {
-      return Result.failure("ALREADY_LOANED");
+      return Result.failure(Translations.ALREADY_LOANED.toString());
     }
     if (entity.getLoanedTo() == null && entity.getReservationQueue().isEmpty()) {
-      if (!canMemberBorrow(memberId)) {
-        return Result.failure("BORROW_LIMIT");
-      }
-      entity.setLoanedTo(memberId);
-      entity.setDueDate(LocalDate.now().plusDays(DEFAULT_LOAN_DAYS));
-      bookRepository.save(entity);
-      return Result.success();
+      return loanToMember(entity, memberId);
     }
     entity.getReservationQueue().add(memberId);
     bookRepository.save(entity);
@@ -121,18 +102,14 @@ public class LibraryService {
   }
 
   public Result cancelReservation(String bookId, String memberId) {
-    Optional<Book> book = bookRepository.findById(bookId);
-    if (book.isEmpty()) {
-      return Result.failure("BOOK_NOT_FOUND");
+    BookValidationResult validatedResult = fetchAndValidateBookAndMember(bookId, memberId);
+    if (validatedResult.failure != null) {
+      return validatedResult.failure;
     }
-    if (!memberRepository.existsById(memberId)) {
-      return Result.failure("MEMBER_NOT_FOUND");
-    }
-
-    Book entity = book.get();
+    Book entity = validatedResult.book();
     boolean removed = entity.getReservationQueue().remove(memberId);
     if (!removed) {
-      return Result.failure("NOT_RESERVED");
+      return Result.failure(Translations.NOT_RESERVED.toString());
     }
     bookRepository.save(entity);
     return Result.success();
@@ -165,15 +142,15 @@ public class LibraryService {
 
   public Result extendLoan(String bookId, int days) {
     if (days == 0) {
-      return Result.failure("INVALID_EXTENSION");
+      return Result.failure(Translations.INVALID_EXTENSION.toString());
     }
     Optional<Book> book = bookRepository.findById(bookId);
     if (book.isEmpty()) {
-      return Result.failure("BOOK_NOT_FOUND");
+      return Result.failure(Translations.BOOK_NOT_FOUND.toString());
     }
     Book entity = book.get();
     if (entity.getLoanedTo() == null) {
-      return Result.failure("NOT_LOANED");
+      return Result.failure(Translations.NOT_LOANED.toString());
     }
     LocalDate baseDate =
         entity.getDueDate() == null
@@ -186,7 +163,8 @@ public class LibraryService {
 
   public MemberSummary memberSummary(String memberId) {
     if (!memberRepository.existsById(memberId)) {
-      return new MemberSummary(false, "MEMBER_NOT_FOUND", List.of(), List.of());
+      return new MemberSummary(
+          false, Translations.MEMBER_NOT_FOUND.toString(), List.of(), List.of());
     }
     List<Book> loans = bookRepository.findByLoanedTo(memberId);
     List<Book> reservedBooks = bookRepository.findByReservationQueueContaining(memberId);
@@ -213,8 +191,8 @@ public class LibraryService {
   }
 
   public Result createBook(String id, String title) {
-    if (id == null || title == null) {
-      return Result.failure("INVALID_REQUEST");
+    if (id == null || title == null || bookRepository.existsById(id)) {
+      return Result.failure(Translations.INVALID_REQUEST.toString());
     }
     bookRepository.save(new Book(id, title));
     return Result.success();
@@ -223,10 +201,10 @@ public class LibraryService {
   public Result updateBook(String id, String title) {
     Optional<Book> existing = bookRepository.findById(id);
     if (existing.isEmpty()) {
-      return Result.failure("BOOK_NOT_FOUND");
+      return Result.failure(Translations.BOOK_NOT_FOUND.toString());
     }
     if (title == null) {
-      return Result.failure("INVALID_REQUEST");
+      return Result.failure(Translations.INVALID_REQUEST.toString());
     }
     Book book = existing.get();
     book.setTitle(title);
@@ -237,19 +215,19 @@ public class LibraryService {
   public Result deleteBook(String id) {
     Optional<Book> existing = bookRepository.findById(id);
     if (existing.isEmpty()) {
-      return Result.failure("BOOK_NOT_FOUND");
+      return Result.failure(Translations.BOOK_NOT_FOUND.toString());
     }
     Book book = existing.get();
     if (book.getLoanedTo() != null) {
-      return Result.failure("BOOK_IN_USE");
+      return Result.failure(Translations.BOOK_IN_USE.toString());
     }
     bookRepository.delete(book);
     return Result.success();
   }
 
   public Result createMember(String id, String name) {
-    if (id == null || name == null) {
-      return Result.failure("INVALID_REQUEST");
+    if (id == null || name == null || memberRepository.existsById(id)) {
+      return Result.failure(Translations.INVALID_REQUEST.toString());
     }
     memberRepository.save(new Member(id, name));
     return Result.success();
@@ -258,10 +236,10 @@ public class LibraryService {
   public Result updateMember(String id, String name) {
     Optional<Member> existing = memberRepository.findById(id);
     if (existing.isEmpty()) {
-      return Result.failure("MEMBER_NOT_FOUND");
+      return Result.failure(Translations.MEMBER_NOT_FOUND.toString());
     }
     if (name == null) {
-      return Result.failure("INVALID_REQUEST");
+      return Result.failure(Translations.INVALID_REQUEST.toString());
     }
     Member member = existing.get();
     member.setName(name);
@@ -272,16 +250,37 @@ public class LibraryService {
   public Result deleteMember(String id) {
     Optional<Member> existing = memberRepository.findById(id);
     if (existing.isEmpty()) {
-      return Result.failure("MEMBER_NOT_FOUND");
+      return Result.failure(Translations.MEMBER_NOT_FOUND.toString());
     }
     if (bookRepository.countByLoanedTo(id) > 0) {
-      return Result.failure("MEMBER_HAS_LOANS");
+      return Result.failure(Translations.MEMBER_HAS_LOANS.toString());
     }
     for (Book book : bookRepository.findByReservationQueueContaining(id)) {
       book.getReservationQueue().remove(id);
       bookRepository.save(book);
     }
     memberRepository.delete(existing.get());
+    return Result.success();
+  }
+
+  private BookValidationResult fetchAndValidateBookAndMember(String bookId, String memberId) {
+    Optional<Book> book = bookRepository.findById(bookId);
+    if (book.isEmpty()) {
+      return BookValidationResult.failure(Translations.BOOK_NOT_FOUND.toString());
+    }
+    if (!memberRepository.existsById(memberId)) {
+      return BookValidationResult.failure(Translations.MEMBER_NOT_FOUND.toString());
+    }
+    return BookValidationResult.success(book.get());
+  }
+
+  private Result loanToMember(Book book, String memberId) {
+    if (!canMemberBorrow(memberId)) {
+      return Result.failure(Translations.BORROW_LIMIT.toString());
+    }
+    book.setLoanedTo(memberId);
+    book.setDueDate(LocalDate.now().plusDays(DEFAULT_LOAN_DAYS));
+    bookRepository.save(book);
     return Result.success();
   }
 
@@ -309,4 +308,30 @@ public class LibraryService {
       boolean ok, String reason, List<Book> loans, List<ReservationPosition> reservations) {}
 
   public record ReservationPosition(String bookId, int position) {}
+
+  public enum Translations {
+    BOOK_NOT_FOUND,
+    MEMBER_NOT_FOUND,
+    ALREADY_LOANED,
+    QUEUE_EXISTS,
+    BOOK_UNAVAILABLE,
+    BORROW_LIMIT,
+    ALREADY_RESERVED,
+    NOT_RESERVED,
+    INVALID_EXTENSION,
+    NOT_LOANED,
+    INVALID_REQUEST,
+    BOOK_IN_USE,
+    MEMBER_HAS_LOANS
+  }
+
+  private record BookValidationResult(Book book, Result failure) {
+    static BookValidationResult success(Book book) {
+      return new BookValidationResult(book, null);
+    }
+
+    static BookValidationResult failure(String reason) {
+      return new BookValidationResult(null, Result.failure(reason));
+    }
+  }
 }
